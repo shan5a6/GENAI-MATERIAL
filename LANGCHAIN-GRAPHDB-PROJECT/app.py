@@ -1,92 +1,144 @@
-# pip install neo4j langchain-neo4j langchain-openai fastapi
-from langchain_neo4j import GraphCypherQAChain, Neo4jGraph
-import chainlit as cl
-from langchain_openai import ChatOpenAI
-from pydantic import BaseModel
+
+# pip install -U neo4j langchain-neo4j langchain-openai chainlit
+
 import os
-os.environ["OPENAI_API_KEY"] = 'YOUR-OPENAI-API-KEY'
-NEO4J_URI = "bolt://52.91.25.198:7687"
-NEO4J_USER = "YOUR-GRAPHDB-USERID"
-NEO4J_PASSWORD = "YOUR-GRAPHDB-PASSWORD"
-graph = Neo4jGraph(url=NEO4J_URI, username=NEO4J_USER, password=NEO4J_PASSWORD,enhanced_schema=True,)
-from langchain_core.prompts.prompt import PromptTemplate
-CYPHER_GENERATION_TEMPLATE = """Task:Generate Cypher statement to query a graph database.
+import chainlit as cl
+
+from langchain_neo4j import GraphCypherQAChain, Neo4jGraph
+from langchain_openai import ChatOpenAI
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+# 1. Environment variables
+# Configure these before running the application.
+os.environ['OPENAI_API_KEY'] = '<PLACE YOUR UPDATED OPENAI_API_KEY'
+NEO4J_URI = "bolt://54.174.212.130:7687"
+NEO4J_USER = "neo4j"
+NEO4J_PASSWORD = "cloths-wrench"
+
+# 2. Neo4j connection
+graph = Neo4jGraph(
+    url=NEO4J_URI,
+    username=NEO4J_USER,
+    password=NEO4J_PASSWORD,
+    enhanced_schema=True,
+)
+
+# 3. GPT-4o-mini for all LLM operations
+llm = ChatOpenAI(
+    model="gpt-4o-mini",
+    temperature=0
+)
+
+# 4. Cypher generation prompt
+CYPHER_GENERATION_TEMPLATE = """
+Task: Generate a Cypher statement to query a Neo4j database.
+
 Instructions:
-Use only the provided relationship types and properties in the schema.
-Do not use any other relationship types or properties that are not provided.
+- Use only the relationship types and properties in the schema.
+- Do not use properties or relationships outside the schema.
+- Generate read-only Cypher queries.
+- Do not provide explanations or apologies.
+- Return only the Cypher query.
+
 Schema:
 {schema}
-Note: Do not include any explanations or apologies in your responses.
-Do not respond to any questions that might ask anything else than for you to construct a Cypher statement.
-Do not include any text except the generated Cypher statement.
-Examples: Here are a few examples of generated Cypher statements for particular questions:
-# Total no of bookings per airline?
+
+Example:
+Question: Total number of bookings per airline?
+
 MATCH (u:User)-[:BOOKED_FLIGHT]->(f:Flight)
-RETURN f.airline, count(*) as totalbooking
-The question is:
+RETURN f.airline AS airline, count(*) AS totalbooking
+
+Question:
 {question}
-Can you generate human generated format so that everyone understand naturally
 """
+
 CYPHER_GENERATION_PROMPT = PromptTemplate(
-    input_variables=["schema", "question"], template=CYPHER_GENERATION_TEMPLATE
+    input_variables=["schema", "question"],
+    template=CYPHER_GENERATION_TEMPLATE
 )
+
+# 5. GraphCypherQAChain
 chain = GraphCypherQAChain.from_llm(
-    ChatOpenAI(temperature=0),
+    cypher_llm=llm,
+    qa_llm=llm,
     graph=graph,
     verbose=True,
     cypher_prompt=CYPHER_GENERATION_PROMPT,
     return_direct=True,
     validate_cypher=True,
-    use_function_response=True,
     allow_dangerous_requests=True,
 )
 
-from langchain_core.prompts import PromptTemplate
-from langchain_openai import OpenAI
-llm = OpenAI()
+# 6. Human-readable response prompt
 outputprompt = PromptTemplate.from_template("""
 You are a response formatter.
-Your job is to convert database results into a clean and human-readable format.
+
+Convert Neo4j database results into a clean, natural,
+human-readable response.
+
 Rules:
 - Never return raw JSON or dictionaries.
-- Present the result in a pretty readable format.
-- If the result contains a count, write it as a sentence.
-- If the result contains multiple items, present them as a numbered list.
+- If a result contains a count, write a sentence.
+- If multiple items are returned, use a numbered list.
 - If the result is empty, say "No results found".
+- Do not invent information.
 - Only return the formatted answer.
+
 Examples:
+
 Input:
 {{'totalAirlines': 8}}
+
 Output:
 Total airlines are 8.
+
 Input:
 {{'totalUsers': 10}}
+
 Output:
 Total users are 10.
+
 Input:
-[{{'h.name': 'Jackton Grand Hotel'}}, {{'h.name': 'North Johnhaven Grand Hotel'}}]
-Output:
-Hotels found:
-1. Jackton Grand Hotel
-2. North Johnhaven Grand Hotel
-Input:
-[{{'name': 'Emirates'}}, {{'name': 'Qatar Airways'}}, {{'name': 'Lufthansa'}}]
+[{{'name': 'Emirates'}}, {{'name': 'Qatar Airways'}}]
+
 Output:
 Airlines found:
 1. Emirates
 2. Qatar Airways
-3. Lufthansa
-Now format the following result in a clean and pretty way:
+
+Now format the following database result:
+
 {input}
 """)
-outputchain = outputprompt | llm
-# Chat handler
+
+# 7. Output formatter with GPT-4o-mini
+outputchain = outputprompt | llm | StrOutputParser()
+
+# 8. Chainlit handler
 @cl.on_message
 async def main(message: cl.Message):
-    query = message.content
-    result = chain.invoke({"query": query})
-    finalresult = outputchain.invoke({"input": result})
-    print(finalresult)
-    await cl.Message(
-        content=str(finalresult)
-    ).send()
+    try:
+        query = message.content
+
+        # Generate Cypher and retrieve Neo4j results
+        result = await cl.make_async(chain.invoke)(
+            {"query": query}
+        )
+
+        # Format results into a natural response
+        finalresult = await outputchain.ainvoke(
+            {"input": result["result"]}
+        )
+
+        print(finalresult)
+
+        await cl.Message(
+            content=finalresult
+        ).send()
+
+    except Exception as e:
+        await cl.Message(
+            content=f"Error: {str(e)}"
+        ).send()
