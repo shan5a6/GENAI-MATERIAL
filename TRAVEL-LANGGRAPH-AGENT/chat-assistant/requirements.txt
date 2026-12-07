@@ -1,7 +1,13 @@
 chainlit>=1.0.0
 httpx>=0.25.0
 python-dotenv>=1.0.0
-# New dependencies for intent parsing
+
+# Intent parsing dependencies
 langchain-openai>=0.1.0
 langchain>=0.1.0
 python-dateutil
+
+# Fix Chainlit / Traceloop compatibility
+opentelemetry-api==1.45.0
+opentelemetry-sdk==1.45.0
+opentelemetry-exporter-otlp==1.45.0
