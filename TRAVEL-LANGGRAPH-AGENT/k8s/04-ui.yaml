@@ -22,7 +22,7 @@ spec:
       containers:
         - name: ui
           image: 111122223333.dkr.ecr.us-east-1.amazonaws.com/travel-chat-assistant:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8000
